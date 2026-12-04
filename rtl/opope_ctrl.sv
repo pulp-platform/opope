@@ -379,6 +379,7 @@ module opope_ctrl
   assign job_tiler.m_size         = reg_file_q.hwpe_params[M_SIZE][15:0];
   assign job_tiler.n_size         = reg_file_q.hwpe_params[N_SIZE][15:0];
   assign job_tiler.k_size         = reg_file_q.hwpe_params[K_SIZE][15:0];
+  assign job_tiler.k_part         = reg_file_q.hwpe_params[K_SIZE][31:16];
   assign job_tiler.parallel_tiles = reg_file_q.hwpe_params[OP_SELECTION][7:1];
   assign job_tiler.matmul         = reg_file_q.hwpe_params[OP_SELECTION][8];
   assign job_tiler.same_fmt       = reg_file_q.hwpe_params[OP_SELECTION][0];
@@ -400,7 +401,7 @@ module opope_ctrl
     cntrl_streamer_o.x_stream_source_ctrl.addressgen_ctrl.tot_len       = total_len_x;
     cntrl_streamer_o.x_stream_source_ctrl.addressgen_ctrl.d0_len        = job_x.n_size;
     cntrl_streamer_o.x_stream_source_ctrl.addressgen_ctrl.d0_stride     = job_x.m_size * (BITW/8) * job_x.parallel_tiles;
-    cntrl_streamer_o.x_stream_source_ctrl.addressgen_ctrl.d1_len        = k_blocks(job_x.k_size);
+    cntrl_streamer_o.x_stream_source_ctrl.addressgen_ctrl.d1_len        = k_blocks(job_x.k_part);
     cntrl_streamer_o.x_stream_source_ctrl.addressgen_ctrl.d1_stride     = 'b0;
     cntrl_streamer_o.x_stream_source_ctrl.addressgen_ctrl.d2_len        = m_blocks(job_x.m_size);
     cntrl_streamer_o.x_stream_source_ctrl.addressgen_ctrl.d2_stride     = Height * X_REGBUFFER_DEPTH * (BITW/8);
@@ -415,7 +416,7 @@ module opope_ctrl
     cntrl_streamer_o.w_stream_source_ctrl.addressgen_ctrl.tot_len       = total_len_w;
     cntrl_streamer_o.w_stream_source_ctrl.addressgen_ctrl.d0_len        = job_w.n_size;
     cntrl_streamer_o.w_stream_source_ctrl.addressgen_ctrl.d0_stride     = job_w.k_size * (BITW/8);
-    cntrl_streamer_o.w_stream_source_ctrl.addressgen_ctrl.d1_len        = k_blocks(job_w.k_size);
+    cntrl_streamer_o.w_stream_source_ctrl.addressgen_ctrl.d1_len        = k_blocks(job_w.k_part);
     cntrl_streamer_o.w_stream_source_ctrl.addressgen_ctrl.d1_stride     = Width * W_REGBUFFER_DEPTH * (BITW/8);
     cntrl_streamer_o.w_stream_source_ctrl.addressgen_ctrl.d2_len        = m_blocks(job_w.m_size);
     cntrl_streamer_o.w_stream_source_ctrl.addressgen_ctrl.d2_stride     = 'b0;
@@ -429,7 +430,7 @@ module opope_ctrl
     cntrl_streamer_o.y_stream_source_ctrl.addressgen_ctrl.tot_len       = total_len_y;
     cntrl_streamer_o.y_stream_source_ctrl.addressgen_ctrl.d0_len        = 2 * Height;
     cntrl_streamer_o.y_stream_source_ctrl.addressgen_ctrl.d0_stride     = job_y.k_size * (BITW/8);
-    cntrl_streamer_o.y_stream_source_ctrl.addressgen_ctrl.d1_len        = k_blocks(job_y.k_size);
+    cntrl_streamer_o.y_stream_source_ctrl.addressgen_ctrl.d1_len        = k_blocks(job_y.k_part);
     cntrl_streamer_o.y_stream_source_ctrl.addressgen_ctrl.d1_stride     = (BITW/8) * Height * W_REGBUFFER_DEPTH;
     cntrl_streamer_o.y_stream_source_ctrl.addressgen_ctrl.d2_len        = m_blocks(job_y.m_size);
     cntrl_streamer_o.y_stream_source_ctrl.addressgen_ctrl.d2_stride     = job_y.k_size * Height*X_REGBUFFER_DEPTH * (BITW/8);
@@ -443,7 +444,7 @@ module opope_ctrl
     cntrl_streamer_o.z_stream_sink_ctrl.addressgen_ctrl.tot_len         = total_len_z;
     cntrl_streamer_o.z_stream_sink_ctrl.addressgen_ctrl.d0_len          = 2 * Height;
     cntrl_streamer_o.z_stream_sink_ctrl.addressgen_ctrl.d0_stride       = job_z.k_size * (BITW/8);
-    cntrl_streamer_o.z_stream_sink_ctrl.addressgen_ctrl.d1_len          = k_blocks(job_z.k_size);
+    cntrl_streamer_o.z_stream_sink_ctrl.addressgen_ctrl.d1_len          = k_blocks(job_z.k_part);
     cntrl_streamer_o.z_stream_sink_ctrl.addressgen_ctrl.d1_stride       = (BITW/8) * Height * W_REGBUFFER_DEPTH;
     cntrl_streamer_o.z_stream_sink_ctrl.addressgen_ctrl.d2_len          = m_blocks(job_z.m_size);
     cntrl_streamer_o.z_stream_sink_ctrl.addressgen_ctrl.d2_stride       = job_z.k_size * Height*X_REGBUFFER_DEPTH * (BITW/8);
@@ -500,9 +501,9 @@ module opope_ctrl
     endcase
   end
 
-  assign max_loop_cnt = k_blocks(job_unl.k_size) -1;
-  assign z_be_mask    = (job_unl.k_size[$clog2(2*ARRAY_WIDTH)-1:0]*BITW/8 == '0) ? '1:
-                        (1 << (job_unl.k_size[$clog2(2*ARRAY_WIDTH)-1:0]*BITW/8)) - 1;
+  assign max_loop_cnt = k_blocks(job_unl.k_part) -1;
+  assign z_be_mask    = (job_unl.k_part[$clog2(2*ARRAY_WIDTH)-1:0]*BITW/8 == '0) ? '1:
+                        (1 << (job_unl.k_part[$clog2(2*ARRAY_WIDTH)-1:0]*BITW/8)) - 1;
   assign max_loop_tc  = (intm_loop_cnt_q == max_loop_cnt);
 
   always_comb begin : acc_values

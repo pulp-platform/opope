@@ -92,16 +92,18 @@ module opope_job_fifos
   opope_job_unl_t unl_push;
 
   assign x_push   = '{x_addr: push_job_i.x_addr, n_k_m: push_job_i.n_k_m, m_size: push_job_i.m_size,
-                      n_size: push_job_i.n_size, k_size: push_job_i.k_size,
+                      n_size: push_job_i.n_size, k_part: push_job_i.k_part,
                       parallel_tiles: push_job_i.parallel_tiles};
   assign w_push   = '{w_addr: push_job_i.w_addr, n_k_m: push_job_i.n_k_m, m_size: push_job_i.m_size,
-                      n_size: push_job_i.n_size, k_size: push_job_i.k_size};
+                      n_size: push_job_i.n_size, k_size: push_job_i.k_size,
+                      k_part: push_job_i.k_part};
   assign y_push   = '{z_addr: push_job_i.z_addr, k_m: push_job_i.k_m, m_size: push_job_i.m_size,
-                      k_size: push_job_i.k_size};
+                      k_size: push_job_i.k_size, k_part: push_job_i.k_part};
   assign z_push   = '{z_addr: push_job_i.z_addr, k_m: push_job_i.k_m, m_size: push_job_i.m_size,
-                      k_size: push_job_i.k_size, evt_mask: push_job_i.evt_mask};
+                      k_size: push_job_i.k_size, k_part: push_job_i.k_part,
+                      evt_mask: push_job_i.evt_mask};
   assign eng_push = '{k_m: push_job_i.k_m, n_size: push_job_i.n_size};
-  assign unl_push = '{k_m: push_job_i.k_m, k_size: push_job_i.k_size};
+  assign unl_push = '{k_m: push_job_i.k_m, k_part: push_job_i.k_part};
 
   fifo_v3 #(
     .DEPTH ( Depth         ),

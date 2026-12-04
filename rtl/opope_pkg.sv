@@ -263,6 +263,7 @@ package opope_pkg;
     logic [15:0] m_size;
     logic [15:0] n_size;
     logic [15:0] k_size;
+    logic [15:0] k_part;
     logic [6:0]  parallel_tiles;
     logic        matmul;
     logic        same_fmt;
@@ -274,7 +275,7 @@ package opope_pkg;
     logic [31:0] n_k_m;
     logic [15:0] m_size;
     logic [15:0] n_size;
-    logic [15:0] k_size;
+    logic [15:0] k_part;
     logic [6:0]  parallel_tiles;
   } opope_job_x_t;
 
@@ -284,6 +285,7 @@ package opope_pkg;
     logic [15:0] m_size;
     logic [15:0] n_size;
     logic [15:0] k_size;
+    logic [15:0] k_part;
   } opope_job_w_t;
 
   typedef struct packed {
@@ -291,6 +293,7 @@ package opope_pkg;
     logic [31:0] k_m;
     logic [15:0] m_size;
     logic [15:0] k_size;
+    logic [15:0] k_part;
   } opope_job_y_t;
 
   typedef struct packed {
@@ -298,6 +301,7 @@ package opope_pkg;
     logic [31:0] k_m;
     logic [15:0] m_size;
     logic [15:0] k_size;
+    logic [15:0] k_part;
     logic        evt_mask;
   } opope_job_z_t;
 
@@ -308,7 +312,7 @@ package opope_pkg;
 
   typedef struct packed {
     logic [31:0] k_m;
-    logic [15:0] k_size;
+    logic [15:0] k_part;
   } opope_job_unl_t;
 
   typedef enum logic [2:0] { MATMUL=3'h0, GEMM=3'h1, ADDMAX=3'h2, ADDMIN=3'h3, MULMAX=3'h4, MULMIN=3'h5, MAXMIN=3'h6, MINMAX=3'h7} gemm_op_e;

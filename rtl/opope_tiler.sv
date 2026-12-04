@@ -134,6 +134,6 @@ assign reg_file_o.hwpe_params[N_K_M ][31:0]        = nkm_q;
 assign reg_file_o.hwpe_params[K_M   ][31:0]        = km_q;
 assign reg_file_o.hwpe_params[M_SIZE][31:16]       = 'b0;
 assign reg_file_o.hwpe_params[N_SIZE][31:16]       = 'b0;
-assign reg_file_o.hwpe_params[K_SIZE][31:16]       = 'b0;
+assign reg_file_o.hwpe_params[K_SIZE][31:16]       = k;
 
 endmodule: opope_tiler
