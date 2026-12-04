@@ -36,6 +36,8 @@ package opope_pkg;
   parameter int unsigned StoreFifoDepth    = `ifdef STORE_FIFO_DEPTH `STORE_FIFO_DEPTH `else 2 `endif;
   parameter int unsigned ACC_RD_PORTS      = 2;
   parameter int unsigned ACC_WR_PORTS      = 2;
+  parameter int unsigned OpopeChainDepth   = `ifdef OPOPE_CHAIN_DEPTH `OPOPE_CHAIN_DEPTH `else 3 `endif;
+  parameter int unsigned StreamCntWidth    = 32;
 
   // Register File mapping
   /**********************
@@ -251,6 +253,63 @@ package opope_pkg;
   typedef struct packed {
     logic            w_loaded;
   } flgs_scheduler_t;
+
+  typedef struct packed {
+    logic [31:0] x_addr;
+    logic [31:0] w_addr;
+    logic [31:0] z_addr;
+    logic [31:0] n_k_m;
+    logic [31:0] k_m;
+    logic [15:0] m_size;
+    logic [15:0] n_size;
+    logic [15:0] k_size;
+    logic [5:0]  parallel_tiles;
+    logic        matmul;
+    logic        same_fmt;
+    logic        evt_mask;
+  } opope_job_t;
+
+  typedef struct packed {
+    logic [31:0] x_addr;
+    logic [31:0] n_k_m;
+    logic [15:0] m_size;
+    logic [15:0] n_size;
+    logic [15:0] k_size;
+    logic [5:0]  parallel_tiles;
+  } opope_job_x_t;
+
+  typedef struct packed {
+    logic [31:0] w_addr;
+    logic [31:0] n_k_m;
+    logic [15:0] m_size;
+    logic [15:0] n_size;
+    logic [15:0] k_size;
+  } opope_job_w_t;
+
+  typedef struct packed {
+    logic [31:0] z_addr;
+    logic [31:0] k_m;
+    logic [15:0] m_size;
+    logic [15:0] k_size;
+  } opope_job_y_t;
+
+  typedef struct packed {
+    logic [31:0] z_addr;
+    logic [31:0] k_m;
+    logic [15:0] m_size;
+    logic [15:0] k_size;
+    logic        evt_mask;
+  } opope_job_z_t;
+
+  typedef struct packed {
+    logic [31:0] k_m;
+    logic [15:0] n_size;
+  } opope_job_eng_t;
+
+  typedef struct packed {
+    logic [31:0] k_m;
+    logic [15:0] k_size;
+  } opope_job_unl_t;
 
   typedef enum logic [2:0] { MATMUL=3'h0, GEMM=3'h1, ADDMAX=3'h2, ADDMIN=3'h3, MULMAX=3'h4, MULMIN=3'h5, MAXMIN=3'h6, MINMAX=3'h7} gemm_op_e;
   typedef enum logic [2:0] { Float8=3'h0, Float16=3'h1, Float8Alt=3'h2, Float16Alt=3'h3, Float32=3'h4 } gemm_fmt_e;

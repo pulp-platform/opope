@@ -197,6 +197,7 @@ hci_core_intf #(
 
 // Sink module that turns the incoming Z stream into TCDM.
 hci_core_sink #(
+  .TRANS_CNT           ( StreamCntWidth               ),
   .MISALIGNED_ACCESSES ( REALIGN                      ),
   .`HCI_SIZE_PARAM(tcdm) ( `HCI_SIZE_PARAM(ldst_tcdm) )
 ) i_stream_sink        (
@@ -248,6 +249,8 @@ assign source_ctrl[YsourceStreamId]      = ctrl_i.y_stream_source_ctrl;
 for (genvar i = 0; i < NumStreamSources; i++) begin: gen_tcdm2stream
 
   hci_core_source #(
+    .TRANS_CNT             ( StreamCntWidth             ),
+    .OVERLAP_DEPTH         ( OpopeChainDepth            ),
     .ADDR_MIS_DEPTH        ( ROB_NW                     ),
     .MISALIGNED_ACCESSES   ( REALIGN                    ),
     .RESP_FIFO_DEPTH       ( ROB_NW                     ),

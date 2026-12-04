@@ -14,6 +14,7 @@ module opope_tiler
   input  logic              clear_i    ,
   input  logic              setback_i  ,
   input  logic              loopback_i ,
+  input  logic              loopback_clr_i,
   input  logic              start_cfg_i,
   input  ctrl_regfile_t     reg_file_i ,
   output logic              valid_o    ,
@@ -38,7 +39,7 @@ always_ff @(posedge clk_i, negedge rst_ni) begin: clock_gate_enabler
 end
 
 // Register loopback
-assign loopback_d = clear_i ? 1'b0 : (loopback_i ? 1'b1 : loopback_q);
+assign loopback_d = (clear_i | loopback_clr_i) ? 1'b0 : (loopback_i ? 1'b1 : loopback_q);
 always_ff @(posedge clk_i, negedge rst_ni) begin: loopback_ff
   if (~rst_ni) begin
     loopback_q <= 1'b0;

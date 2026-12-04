@@ -58,26 +58,35 @@ module opope_ctrl
     OPOPE_LOAD_W,
     OPOPE_LOAD_Y,
     OPOPE_COMPUTING, 
-    OPOPE_LOOPBACK,
     OPOPE_FINISHED
   } opope_ctrl_state_e;
   opope_ctrl_state_e current, next;
   
   logic clear, latch_clear;
   logic tiler_setback, tiler_valid;
-  logic slave_start_d, slave_start_q;
-  logic set_offset_q, set_offset_d, loopback;
+  logic loopback;
   logic change_state;
   logic last_iteration_d,last_iteration_q;
   logic computing_d, computing_q;
   logic        matmul;
-  logic [31:0] tiles_total;
-  logic [31:0] tiles_landed_d, tiles_landed_q;
   logic        landing_d, landing_q;
   
   hwpe_ctrl_package::ctrl_regfile_t reg_file_d, reg_file_q;
   hwpe_ctrl_package::ctrl_slave_t   cntrl_slave;
   hwpe_ctrl_package::flags_slave_t  flgs_slave;
+
+  // The tiler's job as pushed, and the job each consumer works on
+  opope_job_t     job_tiler, job_push;
+  opope_job_x_t   job_x;
+  opope_job_w_t   job_w;
+  opope_job_y_t   job_y;
+  opope_job_z_t   job_z;
+  opope_job_eng_t job_eng;
+  opope_job_unl_t job_unl;
+  logic           tiler_start, tiler_loop_clr, chain_done, chain_start, chain_last_set;
+  logic           chain_unl_last, chain_same_fmt, acc_change_last, acc_running;
+  logic           job_push_valid, job_push_ready, jobs_empty, job_coming;
+  logic [3:0]     chain_req_start;
 
   // Stremear controller signals
   localparam int unsigned LoadCycles = ARRAY_HEIGHT*ARRAY_WIDTH*REG_PER_CE*BITW/DATAW;
@@ -109,9 +118,7 @@ module opope_ctrl
   logic[1:0] priority_counter_d,priority_counter_q;
   
   // Memory scheduler
-  logic [31:0] total_len_x_w;
-  logic [31:0] total_len_y_z;
-  logic [5:0] parallel_tiles;
+  logic [31:0] total_len_x, total_len_w, total_len_y, total_len_z;
 
   // Engine
   typedef enum logic [2:0] {
@@ -172,22 +179,21 @@ module opope_ctrl
   );
 
   opope_tiler  i_cfg_tiler (
-    .clk_i       ( clk_i         ),
-    .rst_ni      ( rst_ni        ),
-    .clear_i     ( clear         ),
-    .setback_i   ( tiler_setback ),
-    .loopback_i  ( loopback      ),
-    .start_cfg_i ( start_cfg_i   ),
-    .reg_file_i  ( reg_file_d    ),
-    .valid_o     ( tiler_valid   ),
-    .reg_file_o  ( reg_file_q    )
+    .clk_i          ( clk_i          ),
+    .rst_ni         ( rst_ni         ),
+    .clear_i        ( clear          ),
+    .setback_i      ( tiler_setback  ),
+    .loopback_i     ( loopback       ),
+    .loopback_clr_i ( tiler_loop_clr ),
+    .start_cfg_i    ( tiler_start    ),
+    .reg_file_i     ( reg_file_d     ),
+    .valid_o        ( tiler_valid    ),
+    .reg_file_o     ( reg_file_q     )
   );
 
   /*---------------------------------------------------------------------------------------------*/
   /*                                        Controller FSM                                       */
   /*---------------------------------------------------------------------------------------------*/
-  
-  assign slave_start_d = (clear || tiler_setback) ? 1'b0 : flgs_slave.start ? 1'b1 : slave_start_q;
 
   always_comb begin : controller_fsm
     next = current;
@@ -195,11 +201,10 @@ module opope_ctrl
     case (current)
       OPOPE_LATCH_RST: next = OPOPE_IDLE;
       OPOPE_IDLE     : next = change_state  ? OPOPE_LOAD_W    : current;
-      OPOPE_LOOPBACK : next = change_state  ? OPOPE_LOAD_W    : current;
       OPOPE_LOAD_W   : next = OPOPE_LOAD_X;
       OPOPE_LOAD_X   : next = OPOPE_LOAD_Y;
       OPOPE_LOAD_Y   : next = change_state  ? OPOPE_COMPUTING : current;
-      OPOPE_COMPUTING: next = change_state  ? (set_offset_q ? OPOPE_LOOPBACK : OPOPE_FINISHED)  : current;
+      OPOPE_COMPUTING: next = change_state  ? OPOPE_FINISHED  : current;
       // OPOPE_COMPUTING: next = change_state  ?  OPOPE_FINISHED : current;
       OPOPE_FINISHED : next = OPOPE_IDLE;
     endcase
@@ -209,9 +214,8 @@ module opope_ctrl
 
   always_comb begin : controller_values
     change_state                  = 1'b0;
-    tiler_setback                 = 1'b0;
     latch_clear                   = 1'b0;
-    cntrl_slave.done              = 1'b0;
+    cntrl_slave.done              = chain_done;
     busy_o                        = 1'b1;
     ce_clk_en_o                   = 1'b0;
     cntrl_scheduler.rst           = 1'b0;
@@ -220,26 +224,15 @@ module opope_ctrl
     cntrl_scheduler.start_load_x  = 1'b0;
     cntrl_scheduler.start_store_z = 1'b0;
     cntrl_scheduler.start_load_y  = 1'b0;
-    loopback                      = 1'b0;
-    set_offset_d                  = clear ? '0 : set_offset_q; // TODO check if clear should reset the set_offset here
     case (current)
       OPOPE_LATCH_RST: begin
         latch_clear = 1'b1;
         busy_o      = 1'b0;
-        set_offset_d = 1'b0;
       end
       OPOPE_IDLE     : begin
-        change_state                   = slave_start_q & tiler_valid;
-        tiler_setback                  = change_state;
+        change_state                   = chain_start;
         cntrl_scheduler.start_load_w = change_state;
-        set_offset_d = |reg_file_d.hwpe_params[MCFIG1][31:16];
         busy_o      = 1'b0;
-      end
-      OPOPE_LOOPBACK: begin
-        set_offset_d = 1'b0;        
-        change_state = tiler_valid;
-        tiler_setback = change_state;
-        cntrl_scheduler.start_load_w = change_state;
       end
       OPOPE_LOAD_W   : begin
         cntrl_scheduler.start_load_x  = 1'b1;
@@ -253,13 +246,9 @@ module opope_ctrl
       end
       OPOPE_COMPUTING: begin
         change_state = finished;
-        cntrl_scheduler.rst = change_state && set_offset_q;
-        cntrl_scheduler.finished = change_state && set_offset_q;
-        loopback = change_state && set_offset_q;
         ce_clk_en_o  = 1'b1;
       end
       OPOPE_FINISHED : begin
-        cntrl_slave.done           = 1'b1;
         cntrl_scheduler.rst      = 1'b1;
         cntrl_scheduler.finished = 1'b1;
         busy_o                     = 1'b0;
@@ -267,7 +256,6 @@ module opope_ctrl
     endcase
   end
 
-  assign evt_o          = flgs_slave.evt[N_CORES-1:0];
   assign clear_o        = clear || latch_clear;
   assign cfg_complete_o = tiler_valid;
 
@@ -329,7 +317,7 @@ module opope_ctrl
         priority_counter_d    = priority_counter_q + grant;
         done_d                = last_iteration_q;
         if (matmul) begin
-          streamer_change_state = computing_q;
+          streamer_change_state = computing_q && acc_running;
           y_counter_d           = '0;
         end
       end
@@ -378,21 +366,43 @@ module opope_ctrl
     end
   end
 
-  assign total_len_x_w = reg_file_q.hwpe_params[N_K_M] * W_REGBUFFER_DEPTH / 2;
-  assign total_len_y_z = reg_file_q.hwpe_params[K_M] / (Width* 2);
-  assign parallel_tiles = reg_file_q.hwpe_params[OP_SELECTION][ 6: 1]; 
+  assign total_len_x = job_x.n_k_m * W_REGBUFFER_DEPTH / 2;
+  assign total_len_w = job_w.n_k_m * W_REGBUFFER_DEPTH / 2;
+  assign total_len_y = job_y.k_m / (Width* 2);
+  assign total_len_z = job_z.k_m / (Width* 2);
+
+  assign job_tiler.x_addr         = reg_file_q.hwpe_params[X_ADDR];
+  assign job_tiler.w_addr         = reg_file_q.hwpe_params[W_ADDR];
+  assign job_tiler.z_addr         = reg_file_q.hwpe_params[Z_ADDR];
+  assign job_tiler.n_k_m          = reg_file_q.hwpe_params[N_K_M];
+  assign job_tiler.k_m            = reg_file_q.hwpe_params[K_M];
+  assign job_tiler.m_size         = reg_file_q.hwpe_params[M_SIZE][15:0];
+  assign job_tiler.n_size         = reg_file_q.hwpe_params[N_SIZE][15:0];
+  assign job_tiler.k_size         = reg_file_q.hwpe_params[K_SIZE][15:0];
+  assign job_tiler.parallel_tiles = reg_file_q.hwpe_params[OP_SELECTION][6:1];
+  assign job_tiler.matmul         = reg_file_q.hwpe_params[OP_SELECTION][7];
+  assign job_tiler.same_fmt       = reg_file_q.hwpe_params[OP_SELECTION][0];
+  assign job_tiler.evt_mask       = 1'b0;
+
+  // Output tiles of a job along K and along M
+  function automatic logic [31:0] k_blocks(input logic [15:0] k_size);
+    return (k_size +  (Width*W_REGBUFFER_DEPTH) - 1) >> $clog2(Width*W_REGBUFFER_DEPTH);
+  endfunction
+  function automatic logic [31:0] m_blocks(input logic [15:0] m_size);
+    return (m_size +  (Height*X_REGBUFFER_DEPTH) - 1) >> $clog2(Width*W_REGBUFFER_DEPTH);
+  endfunction
 
   always_comb begin : cntrl_streamer_signals
     // Here we initialize the streamer source signals
     // for the X stream source
     // X: M*N | W: N*K | Y: M*K | Z: M*K -> X is transposed
-    cntrl_streamer_o.x_stream_source_ctrl.addressgen_ctrl.base_addr     = reg_file_q.hwpe_params[X_ADDR];
-    cntrl_streamer_o.x_stream_source_ctrl.addressgen_ctrl.tot_len       = total_len_x_w;
-    cntrl_streamer_o.x_stream_source_ctrl.addressgen_ctrl.d0_len        = reg_file_q.hwpe_params[N_SIZE];
-    cntrl_streamer_o.x_stream_source_ctrl.addressgen_ctrl.d0_stride     = reg_file_q.hwpe_params[M_SIZE] * (BITW/8) * parallel_tiles;
-    cntrl_streamer_o.x_stream_source_ctrl.addressgen_ctrl.d1_len        = (reg_file_q.hwpe_params[K_SIZE] +  Width*W_REGBUFFER_DEPTH -1) >> $clog2(Width*W_REGBUFFER_DEPTH);
+    cntrl_streamer_o.x_stream_source_ctrl.addressgen_ctrl.base_addr     = job_x.x_addr;
+    cntrl_streamer_o.x_stream_source_ctrl.addressgen_ctrl.tot_len       = total_len_x;
+    cntrl_streamer_o.x_stream_source_ctrl.addressgen_ctrl.d0_len        = job_x.n_size;
+    cntrl_streamer_o.x_stream_source_ctrl.addressgen_ctrl.d0_stride     = job_x.m_size * (BITW/8) * job_x.parallel_tiles;
+    cntrl_streamer_o.x_stream_source_ctrl.addressgen_ctrl.d1_len        = k_blocks(job_x.k_size);
     cntrl_streamer_o.x_stream_source_ctrl.addressgen_ctrl.d1_stride     = 'b0;
-    cntrl_streamer_o.x_stream_source_ctrl.addressgen_ctrl.d2_len        = (reg_file_q.hwpe_params[M_SIZE] +  Height*X_REGBUFFER_DEPTH -1) >> $clog2(Width*W_REGBUFFER_DEPTH);
+    cntrl_streamer_o.x_stream_source_ctrl.addressgen_ctrl.d2_len        = m_blocks(job_x.m_size);
     cntrl_streamer_o.x_stream_source_ctrl.addressgen_ctrl.d2_stride     = Height * X_REGBUFFER_DEPTH * (BITW/8);
     cntrl_streamer_o.x_stream_source_ctrl.addressgen_ctrl.d3_stride     = 'b0;
     cntrl_streamer_o.x_stream_source_ctrl.addressgen_ctrl.d3_len        = 'b0;
@@ -401,13 +411,13 @@ module opope_ctrl
 
     // Here we initialize the streamer source signals
     // for the W stream source
-    cntrl_streamer_o.w_stream_source_ctrl.addressgen_ctrl.base_addr     = reg_file_q.hwpe_params[W_ADDR];
-    cntrl_streamer_o.w_stream_source_ctrl.addressgen_ctrl.tot_len       = total_len_x_w;
-    cntrl_streamer_o.w_stream_source_ctrl.addressgen_ctrl.d0_len        = reg_file_q.hwpe_params[N_SIZE];
-    cntrl_streamer_o.w_stream_source_ctrl.addressgen_ctrl.d0_stride     = reg_file_q.hwpe_params[K_SIZE] * (BITW/8);
-    cntrl_streamer_o.w_stream_source_ctrl.addressgen_ctrl.d1_len        = (reg_file_q.hwpe_params[K_SIZE] +  Width*W_REGBUFFER_DEPTH -1) >> $clog2(Width*W_REGBUFFER_DEPTH);
+    cntrl_streamer_o.w_stream_source_ctrl.addressgen_ctrl.base_addr     = job_w.w_addr;
+    cntrl_streamer_o.w_stream_source_ctrl.addressgen_ctrl.tot_len       = total_len_w;
+    cntrl_streamer_o.w_stream_source_ctrl.addressgen_ctrl.d0_len        = job_w.n_size;
+    cntrl_streamer_o.w_stream_source_ctrl.addressgen_ctrl.d0_stride     = job_w.k_size * (BITW/8);
+    cntrl_streamer_o.w_stream_source_ctrl.addressgen_ctrl.d1_len        = k_blocks(job_w.k_size);
     cntrl_streamer_o.w_stream_source_ctrl.addressgen_ctrl.d1_stride     = Width * W_REGBUFFER_DEPTH * (BITW/8);
-    cntrl_streamer_o.w_stream_source_ctrl.addressgen_ctrl.d2_len        = (reg_file_q.hwpe_params[M_SIZE] +  Height*X_REGBUFFER_DEPTH -1) >> $clog2(Width*W_REGBUFFER_DEPTH);
+    cntrl_streamer_o.w_stream_source_ctrl.addressgen_ctrl.d2_len        = m_blocks(job_w.m_size);
     cntrl_streamer_o.w_stream_source_ctrl.addressgen_ctrl.d2_stride     = 'b0;
     cntrl_streamer_o.w_stream_source_ctrl.addressgen_ctrl.d3_stride     = 'b0;
     cntrl_streamer_o.w_stream_source_ctrl.addressgen_ctrl.d3_len        = 'b0;
@@ -415,56 +425,51 @@ module opope_ctrl
     cntrl_streamer_o.w_stream_source_ctrl.addressgen_ctrl.dim_enable_1h = 4'b0111;
 
     // Here we initialize the streamer source signals
-    cntrl_streamer_o.y_stream_source_ctrl.addressgen_ctrl.base_addr     = reg_file_q.hwpe_params[Z_ADDR];
-    cntrl_streamer_o.y_stream_source_ctrl.addressgen_ctrl.tot_len       = total_len_y_z;
+    cntrl_streamer_o.y_stream_source_ctrl.addressgen_ctrl.base_addr     = job_y.z_addr;
+    cntrl_streamer_o.y_stream_source_ctrl.addressgen_ctrl.tot_len       = total_len_y;
     cntrl_streamer_o.y_stream_source_ctrl.addressgen_ctrl.d0_len        = 2 * Height;
-    cntrl_streamer_o.y_stream_source_ctrl.addressgen_ctrl.d0_stride     = reg_file_q.hwpe_params[K_SIZE] * (BITW/8);
-    cntrl_streamer_o.y_stream_source_ctrl.addressgen_ctrl.d1_len        = (reg_file_q.hwpe_params[K_SIZE] +  Width*W_REGBUFFER_DEPTH -1) >> $clog2(Width*W_REGBUFFER_DEPTH);
+    cntrl_streamer_o.y_stream_source_ctrl.addressgen_ctrl.d0_stride     = job_y.k_size * (BITW/8);
+    cntrl_streamer_o.y_stream_source_ctrl.addressgen_ctrl.d1_len        = k_blocks(job_y.k_size);
     cntrl_streamer_o.y_stream_source_ctrl.addressgen_ctrl.d1_stride     = (BITW/8) * Height * W_REGBUFFER_DEPTH;
-    cntrl_streamer_o.y_stream_source_ctrl.addressgen_ctrl.d2_len        = (reg_file_q.hwpe_params[M_SIZE] +  Height*X_REGBUFFER_DEPTH -1) >> $clog2(Width*W_REGBUFFER_DEPTH);
-    cntrl_streamer_o.y_stream_source_ctrl.addressgen_ctrl.d2_stride     = reg_file_q.hwpe_params[K_SIZE] * Height*X_REGBUFFER_DEPTH * (BITW/8);
+    cntrl_streamer_o.y_stream_source_ctrl.addressgen_ctrl.d2_len        = m_blocks(job_y.m_size);
+    cntrl_streamer_o.y_stream_source_ctrl.addressgen_ctrl.d2_stride     = job_y.k_size * Height*X_REGBUFFER_DEPTH * (BITW/8);
     cntrl_streamer_o.y_stream_source_ctrl.addressgen_ctrl.d3_stride     = 'b0;
     cntrl_streamer_o.y_stream_source_ctrl.addressgen_ctrl.d3_len        = 'b0;
     cntrl_streamer_o.y_stream_source_ctrl.addressgen_ctrl.d4_stride     = 'b0;
     cntrl_streamer_o.y_stream_source_ctrl.addressgen_ctrl.dim_enable_1h = 4'b0111;
 
     // Here we initialize the streamer sink signals for
-    cntrl_streamer_o.z_stream_sink_ctrl.addressgen_ctrl.base_addr       = reg_file_q.hwpe_params[Z_ADDR];
-    cntrl_streamer_o.z_stream_sink_ctrl.addressgen_ctrl.tot_len         = total_len_y_z;
+    cntrl_streamer_o.z_stream_sink_ctrl.addressgen_ctrl.base_addr       = job_z.z_addr;
+    cntrl_streamer_o.z_stream_sink_ctrl.addressgen_ctrl.tot_len         = total_len_z;
     cntrl_streamer_o.z_stream_sink_ctrl.addressgen_ctrl.d0_len          = 2 * Height;
-    cntrl_streamer_o.z_stream_sink_ctrl.addressgen_ctrl.d0_stride       = reg_file_q.hwpe_params[K_SIZE] * (BITW/8);
-    cntrl_streamer_o.z_stream_sink_ctrl.addressgen_ctrl.d1_len          = (reg_file_q.hwpe_params[K_SIZE] +  Width*W_REGBUFFER_DEPTH -1) >> $clog2(Width*W_REGBUFFER_DEPTH);
+    cntrl_streamer_o.z_stream_sink_ctrl.addressgen_ctrl.d0_stride       = job_z.k_size * (BITW/8);
+    cntrl_streamer_o.z_stream_sink_ctrl.addressgen_ctrl.d1_len          = k_blocks(job_z.k_size);
     cntrl_streamer_o.z_stream_sink_ctrl.addressgen_ctrl.d1_stride       = (BITW/8) * Height * W_REGBUFFER_DEPTH;
-    cntrl_streamer_o.z_stream_sink_ctrl.addressgen_ctrl.d2_len          = (reg_file_q.hwpe_params[M_SIZE] +  Height*X_REGBUFFER_DEPTH -1) >> $clog2(Width*W_REGBUFFER_DEPTH);
-    cntrl_streamer_o.z_stream_sink_ctrl.addressgen_ctrl.d2_stride       = reg_file_q.hwpe_params[K_SIZE] * Height*X_REGBUFFER_DEPTH * (BITW/8);
+    cntrl_streamer_o.z_stream_sink_ctrl.addressgen_ctrl.d2_len          = m_blocks(job_z.m_size);
+    cntrl_streamer_o.z_stream_sink_ctrl.addressgen_ctrl.d2_stride       = job_z.k_size * Height*X_REGBUFFER_DEPTH * (BITW/8);
     cntrl_streamer_o.z_stream_sink_ctrl.addressgen_ctrl.d3_stride       = 'b0;
     cntrl_streamer_o.z_stream_sink_ctrl.addressgen_ctrl.d3_len          = 'b0;
     cntrl_streamer_o.z_stream_sink_ctrl.addressgen_ctrl.d4_stride       = 'b0;
     cntrl_streamer_o.z_stream_sink_ctrl.addressgen_ctrl.dim_enable_1h   = 4'b0111;
 
     // Req start assignements
-    cntrl_streamer_o.x_stream_source_ctrl.req_start    = cntrl_scheduler.start_load_x  && flgs_streamer_i.x_stream_source_flags.ready_start;
-    cntrl_streamer_o.w_stream_source_ctrl.req_start    = cntrl_scheduler.start_load_w  && flgs_streamer_i.w_stream_source_flags.ready_start;
-    cntrl_streamer_o.y_stream_source_ctrl.req_start    = cntrl_scheduler.start_load_y  && flgs_streamer_i.y_stream_source_flags.ready_start;
-    cntrl_streamer_o.z_stream_sink_ctrl.req_start      = cntrl_scheduler.start_store_z && flgs_streamer_i.z_stream_sink_flags.ready_start  ;
+    cntrl_streamer_o.x_stream_source_ctrl.req_start    = chain_req_start[0];
+    cntrl_streamer_o.w_stream_source_ctrl.req_start    = chain_req_start[1];
+    cntrl_streamer_o.y_stream_source_ctrl.req_start    = chain_req_start[2];
+    cntrl_streamer_o.z_stream_sink_ctrl.req_start      = chain_req_start[3];
   end
 
   /*---------------------------------------------------------------------------------------------*/
   /*                                          Engine FSM                                         */
   /*---------------------------------------------------------------------------------------------*/
 
-  assign matmul      = reg_file_q.hwpe_params[OP_SELECTION][7];
   assign computing_d = (current == OPOPE_COMPUTING);
-  assign tiles_total = reg_file_q.hwpe_params[K_M] >> (2*$clog2(Height*W_REGBUFFER_DEPTH));
   assign landing_d   = (acc_state_current == ACC_Z_RELOAD_Y_ENGINE) |
                        (acc_state_current == ACC_Z_RELOAD);
-  assign tiles_landed_d = (clear || cntrl_scheduler.finished) ? '0 :
-                          tiles_landed_q + 32'(landing_d & ~landing_q);
-  assign last_iteration_d = cntrl_scheduler.finished ? '0 :
-                            (matmul ? ((current == OPOPE_COMPUTING) &
-                                       (tiles_landed_q + 1 == tiles_total))
-                                    : flgs_streamer_i.y_stream_source_flags.done) |
-                            last_iteration_q;
+  assign last_iteration_d = cntrl_scheduler.finished ? '0 : chain_last_set | last_iteration_q;
+
+  assign acc_change_last = acc_change_state && (last_iteration_q || chain_last_set);
+  assign acc_running     = acc_state_current inside {ACC_Y_READ_ENGINE_RUNNING, ACC_ENGINE_RUNNING};
 
   always_comb begin : acc_fsm
     acc_state_next = acc_state_current;
@@ -475,7 +480,7 @@ module opope_ctrl
     // -------------------------------------------------------------------------------------------------------------------------------------
       ACC_Y_READ                : acc_state_next = acc_change_state                     ? ACC_LOAD_ENGINE           : ACC_Y_READ               ;
     // -------------------------------------------------------------------------------------------------------------------------------------
-      ACC_LOAD_ENGINE           : acc_state_next = acc_change_state && last_iteration_q ? ACC_ENGINE_RUNNING        :
+      ACC_LOAD_ENGINE           : acc_state_next = acc_change_last                      ? ACC_ENGINE_RUNNING        :
                                                    acc_change_state                     ? ACC_Y_READ_ENGINE_RUNNING : ACC_LOAD_ENGINE          ;
     // -------------------------------------------------------------------------------------------------------------------------------------       
       ACC_Y_READ_ENGINE_RUNNING : acc_state_next = acc_change_state                     ? ACC_Z_RELOAD_Y_ENGINE     : ACC_Y_READ_ENGINE_RUNNING;
@@ -487,7 +492,7 @@ module opope_ctrl
       ACC_Z_RELOAD              : acc_state_next = acc_change_state                     ? ACC_Z_STORE               : ACC_Z_RELOAD             ;
     // -------------------------------------------------------------------------------------------------------------------------------------
       ACC_Z_STORE               : acc_state_next = acc_change_state && acc_done_q       ? ACC_IDLE                  :
-                                                   acc_change_state && last_iteration_q ? ACC_ENGINE_RUNNING        : 
+                                                   acc_change_last                      ? ACC_ENGINE_RUNNING        : 
                                                    acc_change_state                     ? ACC_Y_READ_ENGINE_RUNNING : ACC_Z_STORE              ; 
     // -------------------------------------------------------------------------------------------------------------------------------------
       default                   : acc_state_next = ACC_IDLE;
@@ -495,9 +500,9 @@ module opope_ctrl
     endcase
   end
 
-  assign max_loop_cnt = ((reg_file_q.hwpe_params[K_SIZE] +  Width*W_REGBUFFER_DEPTH -1) >> $clog2(Width*W_REGBUFFER_DEPTH)) -1;
-  assign z_be_mask    = (reg_file_q.hwpe_params[K_SIZE][$clog2(2*ARRAY_WIDTH)-1:0]*BITW/8 == '0) ? '1:
-                        (1 << (reg_file_q.hwpe_params[K_SIZE][$clog2(2*ARRAY_WIDTH)-1:0]*BITW/8)) - 1;
+  assign max_loop_cnt = k_blocks(job_unl.k_size) -1;
+  assign z_be_mask    = (job_unl.k_size[$clog2(2*ARRAY_WIDTH)-1:0]*BITW/8 == '0) ? '1:
+                        (1 << (job_unl.k_size[$clog2(2*ARRAY_WIDTH)-1:0]*BITW/8)) - 1;
   assign max_loop_tc  = (intm_loop_cnt_q == max_loop_cnt);
 
   always_comb begin : acc_values
@@ -642,14 +647,15 @@ module opope_ctrl
         end
         external_loading = 1'b1;
         intm_loop_cnt_d  = acc_change_state & max_loop_tc ? '0 : intm_loop_cnt_q + acc_change_state;
+        if (acc_change_state && chain_unl_last) intm_loop_cnt_d = '0;
       end
     // -------------------------------------------------------------------------------------------------------------------------------------
     endcase
   end
 
   always_comb begin : cntrl_engine_signals
-    cntrl_engine_o.same_fmt            = reg_file_q.hwpe_params[OP_SELECTION][0];
-    cntrl_engine_o.inner_loop_count    = (reg_file_q.hwpe_params[N_SIZE][15:0]) * W_REGBUFFER_DEPTH * X_REGBUFFER_DEPTH;
+    cntrl_engine_o.same_fmt            = chain_same_fmt;
+    cntrl_engine_o.inner_loop_count    = job_eng.n_size * W_REGBUFFER_DEPTH * X_REGBUFFER_DEPTH;
     cntrl_engine_o.y_write_reg_index   = y_write_reg_index_q;
     cntrl_engine_o.y_write_row_index   = y_write_row_index_q;
     cntrl_engine_o.z_read_reg_index    = z_read_reg_index_q ;
@@ -667,6 +673,70 @@ module opope_ctrl
   end
 
   /*---------------------------------------------------------------------------------------------*/
+  /*                                        Job chaining                                         */
+  /*---------------------------------------------------------------------------------------------*/
+
+  opope_job_adapter i_job_adapter (
+    .clk_i            ( clk_i                                  ),
+    .rst_ni           ( rst_ni                                 ),
+    .clear_i          ( clear                                  ),
+    .start_cfg_i      ( start_cfg_i                            ),
+    .slave_start_i    ( flgs_slave.start                       ),
+    .slave_working_i  ( flgs_slave.is_working                  ),
+    .shift_i          ( |reg_file_d.hwpe_params[MCFIG1][31:16] ),
+    .slave_done_o     ( chain_done                             ),
+    .tiler_valid_i    ( tiler_valid                            ),
+    .tiler_job_i      ( job_tiler                              ),
+    .tiler_start_o    ( tiler_start                            ),
+    .tiler_setback_o  ( tiler_setback                          ),
+    .tiler_loopback_o ( loopback                               ),
+    .tiler_loop_clr_o ( tiler_loop_clr                         ),
+    .push_ready_i     ( job_push_ready                         ),
+    .empty_i          ( jobs_empty                             ),
+    .push_o           ( job_push_valid                         ),
+    .push_job_o       ( job_push                               ),
+    .coming_o         ( job_coming                             )
+  );
+
+  opope_job_fifos #(
+    .N_CORES          ( N_CORES                                      ),
+    .Height           ( Height                                       )
+  ) i_job_fifos       (
+    .clk_i            ( clk_i                                        ),
+    .rst_ni           ( rst_ni                                       ),
+    .clear_i          ( clear                                        ),
+    .push_i           ( job_push_valid                               ),
+    .push_job_i       ( job_push                                     ),
+    .push_ready_o     ( job_push_ready                               ),
+    .empty_o          ( jobs_empty                                   ),
+    .coming_i         ( job_coming                                   ),
+    .idle_i           ( current == OPOPE_IDLE                        ),
+    .load_w_i         ( current == OPOPE_LOAD_W                      ),
+    .load_xy_i        ( current inside {OPOPE_LOAD_X, OPOPE_LOAD_Y}  ),
+    .computing_i      ( current == OPOPE_COMPUTING                   ),
+    .last_iteration_i ( last_iteration_q                             ),
+    .start_o          ( chain_start                                  ),
+    .last_o           ( chain_last_set                               ),
+    .matmul_o         ( matmul                                       ),
+    .same_fmt_o       ( chain_same_fmt                               ),
+    .flgs_streamer_i  ( flgs_streamer_i                              ),
+    .req_start_o      ( chain_req_start                              ),
+    .x_job_o          ( job_x                                        ),
+    .w_job_o          ( job_w                                        ),
+    .y_job_o          ( job_y                                        ),
+    .z_job_o          ( job_z                                        ),
+    .tile_landed_i    ( landing_d && !landing_q                      ),
+    .acc_branch_i     ( acc_change_state &&
+                        ((acc_state_current == ACC_LOAD_ENGINE) ||
+                         ((acc_state_current == ACC_Z_STORE) && !acc_done_q)) ),
+    .tile_stored_i    ( (acc_state_current == ACC_Z_STORE) && acc_change_state ),
+    .eng_job_o        ( job_eng                                      ),
+    .unl_job_o        ( job_unl                                      ),
+    .unl_last_o       ( chain_unl_last                               ),
+    .evt_o            ( evt_o                                        )
+  );
+
+  /*---------------------------------------------------------------------------------------------*/
   /*                                       Sequential Logic                                      */
   /*---------------------------------------------------------------------------------------------*/
   always_ff @(posedge clk_i or negedge rst_ni) begin : seq_block
@@ -674,7 +744,6 @@ module opope_ctrl
       acc_state_current     <= ACC_IDLE;
       current               <= OPOPE_LATCH_RST;
       streamer_current      <= STREAMER_Y;
-      slave_start_q         <= '0;
       y_counter_q           <= '0;
       priority_counter_q    <= '0;
       extra_q               <= '0;
@@ -690,15 +759,12 @@ module opope_ctrl
       last_iteration_q      <= '0;
       intm_loop_cnt_q       <= '0;
       compute_q             <= '0;
-      set_offset_q          <= '0;
       computing_q           <= '0;
-      tiles_landed_q        <= '0;
       landing_q             <= '0;
     end else begin
       acc_state_current     <= acc_state_next       ;
       current               <= next                 ;
       streamer_current      <= streamer_next        ;
-      slave_start_q         <= slave_start_d        ;
       y_counter_q           <= y_counter_d          ;
       priority_counter_q    <= priority_counter_d   ;
       extra_q               <= extra_d              ;
@@ -714,9 +780,7 @@ module opope_ctrl
       last_iteration_q      <= last_iteration_d     ;
       intm_loop_cnt_q       <= intm_loop_cnt_d      ;
       compute_q             <= compute_d            ;
-      set_offset_q          <= set_offset_d         ;
       computing_q           <= computing_d          ;
-      tiles_landed_q        <= tiles_landed_d       ;
       landing_q             <= landing_d            ;
     end
   end
