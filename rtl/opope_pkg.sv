@@ -263,7 +263,7 @@ package opope_pkg;
     logic [15:0] m_size;
     logic [15:0] n_size;
     logic [15:0] k_size;
-    logic [5:0]  parallel_tiles;
+    logic [6:0]  parallel_tiles;
     logic        matmul;
     logic        same_fmt;
     logic        evt_mask;
@@ -275,7 +275,7 @@ package opope_pkg;
     logic [15:0] m_size;
     logic [15:0] n_size;
     logic [15:0] k_size;
-    logic [5:0]  parallel_tiles;
+    logic [6:0]  parallel_tiles;
   } opope_job_x_t;
 
   typedef struct packed {

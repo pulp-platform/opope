@@ -379,8 +379,8 @@ module opope_ctrl
   assign job_tiler.m_size         = reg_file_q.hwpe_params[M_SIZE][15:0];
   assign job_tiler.n_size         = reg_file_q.hwpe_params[N_SIZE][15:0];
   assign job_tiler.k_size         = reg_file_q.hwpe_params[K_SIZE][15:0];
-  assign job_tiler.parallel_tiles = reg_file_q.hwpe_params[OP_SELECTION][6:1];
-  assign job_tiler.matmul         = reg_file_q.hwpe_params[OP_SELECTION][7];
+  assign job_tiler.parallel_tiles = reg_file_q.hwpe_params[OP_SELECTION][7:1];
+  assign job_tiler.matmul         = reg_file_q.hwpe_params[OP_SELECTION][8];
   assign job_tiler.same_fmt       = reg_file_q.hwpe_params[OP_SELECTION][0];
   assign job_tiler.evt_mask       = 1'b0;
 
