@@ -123,8 +123,9 @@ module opope_job_fifos
   );
 
   fifo_v3 #(
-    .DEPTH ( Depth         ),
-    .dtype ( opope_job_w_t )
+    .FALL_THROUGH ( JobWFallThrough ),
+    .DEPTH        ( Depth           ),
+    .dtype        ( opope_job_w_t   )
   ) i_w_fifo (
     .clk_i      ( clk_i       ),
     .rst_ni     ( rst_ni      ),

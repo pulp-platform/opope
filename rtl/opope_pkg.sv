@@ -36,7 +36,8 @@ package opope_pkg;
   parameter int unsigned StoreFifoDepth    = `ifdef STORE_FIFO_DEPTH `STORE_FIFO_DEPTH `else 2 `endif;
   parameter int unsigned ACC_RD_PORTS      = 2;
   parameter int unsigned ACC_WR_PORTS      = 2;
-  parameter int unsigned OpopeChainDepth   = `ifdef OPOPE_CHAIN_DEPTH `OPOPE_CHAIN_DEPTH `else 3 `endif;
+  parameter int unsigned OpopeChainDepth   = `ifdef OPOPE_CHAIN_DEPTH `OPOPE_CHAIN_DEPTH `else 1 `endif;
+  parameter bit          JobWFallThrough   = `ifdef OPOPE_JOB_W_FALLTHROUGH `OPOPE_JOB_W_FALLTHROUGH `else 0 `endif;
   parameter int unsigned StreamCntWidth    = 32;
 
   // Register File mapping
