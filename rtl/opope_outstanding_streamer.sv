@@ -31,7 +31,8 @@ module opope_outstanding_streamer
   hci_variablelatency_intf.initiator   tcdm,
   // Control signals
   input  cntrl_streamer_t        ctrl_i,
-  output flgs_streamer_t         flags_o
+  output flgs_streamer_t         flags_o,
+  output logic                   z_empty_o
 );
 
 localparam int unsigned DW  = `HCI_SIZE_GET_DW(tcdm);
@@ -141,6 +142,7 @@ hci_core_rob #(
 );
 
 flags_fifo_t z_fifo_flags;
+assign z_empty_o = z_fifo_flags.empty;
 logic [NumStreamSources:0][$clog2(NumStreamSources+1)-1:0] priority_encoding;
 // Order of the loads from the controller; the store is always last
 assign priority_encoding[0] = ctrl_i.custom_priority[0];
