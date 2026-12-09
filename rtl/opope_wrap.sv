@@ -70,7 +70,7 @@ localparam hci_size_parameter_t `HCI_SIZE_PARAM(tcdm) = '{
 };
 
 hci_variablelatency_intf #(
-    .DW (16 * ARRAY_HEIGHT * (PIPE_REGS + 1)), //
+    .DW (DW),                                  //
     .UW (16),                                  //  HARD-CODED
     .IW (4)                                    // 
   ) tcdm (
