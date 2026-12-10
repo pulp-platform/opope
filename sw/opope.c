@@ -58,7 +58,7 @@ int main() {
 
   opope_cfg((unsigned int)x, (unsigned int)w, (unsigned int)y, m_size, n_size, k_size, 0,
             (uint8_t)gemm_ops, comp_fmt, mem_fmt,
-            1); // Keep the gemm_ops GEMM for both the sdotp and the fma
+            1, 0); // Keep the gemm_ops GEMM for both the sdotp and the fma
   hwpe_trigger_job();
 
   asm volatile("wfi" ::: "memory");

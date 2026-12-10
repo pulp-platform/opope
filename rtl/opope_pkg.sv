@@ -38,6 +38,9 @@ package opope_pkg;
   parameter int unsigned ACC_WR_PORTS      = 2;
   parameter int unsigned OpopeChainDepth   = `ifdef OPOPE_CHAIN_DEPTH `OPOPE_CHAIN_DEPTH `else 1 `endif;
   parameter bit          JobWFallThrough   = `ifdef OPOPE_JOB_W_FALLTHROUGH `OPOPE_JOB_W_FALLTHROUGH `else 0 `endif;
+  parameter bit          WaitStoreResp     = `ifdef OPOPE_WAIT_STORE_RESP `OPOPE_WAIT_STORE_RESP `else 0 `endif;
+  parameter int unsigned MaxStoresInFlight = 127;
+  parameter int unsigned StoreCntWidth     = $clog2(StoreFifoDepth + MaxStoresInFlight + 1) + 1;
   parameter int unsigned StreamCntWidth    = 32;
 
   // Register File mapping
@@ -50,6 +53,7 @@ package opope_pkg;
   parameter int unsigned MCFIG0 = 3; // 0x0C --> [31:16] -> K size, [15: 0] -> M size
   parameter int unsigned MCFIG1 = 4; // 0x10 --> [31: 0] -> N Size
   // Matrix arithmetic config register
+  // [20]    -> Generate event once the job's stores are answered
   // [12:10] -> Operation selection
   // [ 9: 7] -> Input/Output format
   parameter int unsigned MACFG = 5; // 0x14
@@ -182,6 +186,7 @@ package opope_pkg;
     logic                             w_granted            ; 
     logic                             y_granted            ;
     logic                             z_granted            ;
+    logic [StoreCntWidth-1:0]         z_answered           ;
   } flgs_streamer_t;
 
   typedef struct packed {
@@ -269,6 +274,7 @@ package opope_pkg;
     logic        matmul;
     logic        same_fmt;
     logic        evt_mask;
+    logic        wait_stores;
   } opope_job_t;
 
   typedef struct packed {
@@ -304,6 +310,7 @@ package opope_pkg;
     logic [15:0] k_size;
     logic [15:0] k_part;
     logic        evt_mask;
+    logic        wait_stores;
   } opope_job_z_t;
 
   typedef struct packed {

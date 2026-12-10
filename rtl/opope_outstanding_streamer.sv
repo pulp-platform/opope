@@ -4,6 +4,7 @@
 //
 
 `include "hci_helpers.svh"
+`include "common_cells/assertions.svh"
 
 module opope_outstanding_streamer
   import fpnew_pkg::*;
@@ -141,6 +142,21 @@ hci_core_rob #(
 	.out 	( virt_tcdm_rob[2] )
 );
 
+// Store FIFO output, towards the mux
+hci_core_intf #(
+`ifndef SYNTHESIS
+  .WAIVE_RQ3_ASSERT  ( 1'b1 ),
+  .WAIVE_RQ4_ASSERT  ( 1'b1 ),
+  .WAIVE_RSP3_ASSERT ( 1'b1 ),
+`endif
+  .DW ( DW ),
+  .AW ( DEFAULT_AW ),
+  .BW ( DEFAULT_BW ),
+  .UW ( UW ),
+  .IW ( IW ),
+  .EW ( EW ),
+  .EHW ( EHW ) ) z_fifo_out ( .clk ( clk_i ) );
+
 flags_fifo_t z_fifo_flags;
 assign z_empty_o = z_fifo_flags.empty;
 logic [NumStreamSources:0][$clog2(NumStreamSources+1)-1:0] priority_encoding;
@@ -158,8 +174,66 @@ hci_core_fifo #(
   .clear_i         ( 1'b0             ), // XXX Another signal should probably force clear the FIFO
   .flags_o         ( z_fifo_flags     ),
   .tcdm_target     ( virt_tcdm[3]     ),
-  .tcdm_initiator  ( virt_tcdm_rob[3] )
+  .tcdm_initiator  ( z_fifo_out       )
 );
+
+/*************************************** Store responses ***************************************/
+// Stores issued and answered at the port; a store waits while MaxStoresInFlight are unanswered
+
+if (WaitStoreResp) begin : gen_store_resp
+  localparam int unsigned InFlightW = $clog2(MaxStoresInFlight + 1);
+  logic                     z_issued, z_resp, z_full;
+  logic [InFlightW-1:0]     in_flight_d, in_flight_q;
+  logic [StoreCntWidth-1:0] answered_d, answered_q;
+
+  assign z_issued   = tcdm_core.req && tcdm_core.gnt && (tcdm_core.id == NumStreamSources);
+  assign z_resp     = tcdm_core.r_valid && tcdm_core.r_ready &&
+                      (tcdm_core.r_id == NumStreamSources);
+  assign z_full     = (in_flight_q == MaxStoresInFlight);
+  assign in_flight_d = in_flight_q + InFlightW'(z_issued) - InFlightW'(z_resp);
+  assign answered_d  = answered_q + StoreCntWidth'(z_resp);
+
+  assign virt_tcdm_rob[3].req      = z_fifo_out.req & ~z_full;
+  assign z_fifo_out.gnt            = virt_tcdm_rob[3].gnt & ~z_full;
+  assign virt_tcdm_rob[3].add      = z_fifo_out.add;
+  assign virt_tcdm_rob[3].wen      = z_fifo_out.wen;
+  assign virt_tcdm_rob[3].data     = z_fifo_out.data;
+  assign virt_tcdm_rob[3].be       = z_fifo_out.be;
+  assign virt_tcdm_rob[3].user     = z_fifo_out.user;
+  assign virt_tcdm_rob[3].id       = z_fifo_out.id;
+  assign virt_tcdm_rob[3].ecc      = z_fifo_out.ecc;
+  assign virt_tcdm_rob[3].ereq     = z_fifo_out.ereq;
+  assign virt_tcdm_rob[3].r_ready  = z_fifo_out.r_ready;
+  assign virt_tcdm_rob[3].r_eready = z_fifo_out.r_eready;
+  assign z_fifo_out.egnt           = virt_tcdm_rob[3].egnt;
+  assign z_fifo_out.r_data         = virt_tcdm_rob[3].r_data;
+  assign z_fifo_out.r_valid        = virt_tcdm_rob[3].r_valid;
+  assign z_fifo_out.r_user         = virt_tcdm_rob[3].r_user;
+  assign z_fifo_out.r_id           = virt_tcdm_rob[3].r_id;
+  assign z_fifo_out.r_opc          = virt_tcdm_rob[3].r_opc;
+  assign z_fifo_out.r_ecc          = virt_tcdm_rob[3].r_ecc;
+  assign z_fifo_out.r_evalid       = virt_tcdm_rob[3].r_evalid;
+
+  always_ff @(posedge clk_i or negedge rst_ni) begin : store_resp_regs
+    if (!rst_ni) begin
+      in_flight_q <= '0;
+      answered_q  <= '0;
+    end else begin
+      in_flight_q <= in_flight_d;
+      answered_q  <= answered_d;
+    end
+  end
+
+  assign flags_o.z_answered = answered_q;
+
+  `ASSERT(z_resp_taken, (tcdm_core.r_valid && (tcdm_core.r_id == NumStreamSources)) |->
+          tcdm_core.r_ready, clk_i, !rst_ni)
+  `ASSERT(z_resp_without_store, z_resp |-> (in_flight_q != '0), clk_i, !rst_ni)
+  `ASSERT_FINAL(z_stores_answered, in_flight_q == '0)
+end else begin : gen_no_store_resp
+  hci_core_assign i_z_fifo_assign ( .tcdm_target (z_fifo_out), .tcdm_initiator (virt_tcdm_rob[3]) );
+  assign flags_o.z_answered = '0;
+end
 
 // XWYZ-MUX A single TCDM port is used to load XW and to store Z / load Y
 hci_core_mux_ooo #(

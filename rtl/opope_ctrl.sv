@@ -383,6 +383,7 @@ module opope_ctrl
   assign job_tiler.parallel_tiles = reg_file_q.hwpe_params[OP_SELECTION][7:1];
   assign job_tiler.matmul         = reg_file_q.hwpe_params[OP_SELECTION][8];
   assign job_tiler.same_fmt       = reg_file_q.hwpe_params[OP_SELECTION][0];
+  assign job_tiler.wait_stores    = reg_file_q.hwpe_params[OP_SELECTION][9];
   assign job_tiler.evt_mask       = 1'b0;
 
   // Output tiles of a job along K and along M
@@ -701,7 +702,8 @@ module opope_ctrl
 
   opope_job_fifos #(
     .N_CORES          ( N_CORES                                      ),
-    .Height           ( Height                                       )
+    .Height           ( Height                                       ),
+    .Width            ( Width                                        )
   ) i_job_fifos       (
     .clk_i            ( clk_i                                        ),
     .rst_ni           ( rst_ni                                       ),

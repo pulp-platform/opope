@@ -7,7 +7,9 @@
 // job boundary is a tile boundary. Every job held has the operation of the last one pushed (a job
 // of another operation waits for the FIFOs to empty), so a chain ends on the last tile of the
 // engine's job when no other job is held or coming; each stream then finishes only the jobs it
-// holds. Each job raises one event, for core 0.
+// holds. Each job raises one event, for core 0, in job order. With WaitStoreResp the event of
+// a job flagged wait_stores waits until the streamer has answered as many stores as the Z sink had
+// handed over at the end of the job.
 //
 // When each consumer starts a job and ends it (pops its entry):
 // - X, W, Y: start at their source's `req_start`; end when its last address is generated (the
@@ -23,6 +25,7 @@ module opope_job_fifos
 #(
   parameter int unsigned N_CORES = 1               ,
   parameter int unsigned Height  = 4               ,
+  parameter int unsigned Width   = 4               ,
   parameter int unsigned Depth   = OpopeChainDepth
 )(
   input  logic                    clk_i            ,
@@ -78,7 +81,7 @@ module opope_job_fifos
   logic [31:0]                   eng_landed_d, eng_landed_q, unl_stored_d, unl_stored_q;
   logic [31:0]                   eng_tiles, unl_tiles;
   logic                          eng_last_tile, next_ok, coming_ok, end_now;
-  logic                          evt_d, evt_q;
+  logic                          evt_d, evt_q, evt_hold;
 
   /*---------------------------------------------------------------------------------------------*/
   /*                                         Job FIFOs                                           */
@@ -101,7 +104,7 @@ module opope_job_fifos
                       k_size: push_job_i.k_size, k_part: push_job_i.k_part};
   assign z_push   = '{z_addr: push_job_i.z_addr, k_m: push_job_i.k_m, m_size: push_job_i.m_size,
                       k_size: push_job_i.k_size, k_part: push_job_i.k_part,
-                      evt_mask: push_job_i.evt_mask};
+                      evt_mask: push_job_i.evt_mask, wait_stores: push_job_i.wait_stores};
   assign eng_push = '{k_m: push_job_i.k_m, n_size: push_job_i.n_size};
   assign unl_push = '{k_m: push_job_i.k_m, k_part: push_job_i.k_part};
 
@@ -246,12 +249,14 @@ module opope_job_fifos
 
   for (genvar c = 0; c < 4; c++) begin : gen_stream
     localparam bit IsY      = (c == CY);
+    localparam bit IsZ      = (c == CZ);
     localparam bit OverlapS = (c != CZ); // 1 = can accept next job before current one has finished
 
     // After the last-of-chain decision a stream finishes only the jobs it held then
     assign closed[c]      = last_iteration_i && (num_left_q[c] == '0);
 
-    assign req_start_o[c] = allow[c] && has_job[c] && !act_q[c] && !skip[c] && str_ready[c];
+    assign req_start_o[c] = allow[c] && has_job[c] && !act_q[c] && !skip[c] && str_ready[c] &&
+                            !(IsZ && evt_hold);
     assign skip[c]        = IsY && allow[c] && has_job[c] && !act_q[c] && matmul_o;
     assign release_s[c]   = act_q[c] && (OverlapS ? str_ready[c] : str_done[c]);
     assign pop[c]         = release_s[c] || skip[c];
@@ -291,7 +296,68 @@ module opope_job_fifos
   assign unl_stored_d = clear_i        ? '0           :
                         !tile_stored_i ? unl_stored_q :
                         pop[CUnl]      ? '0           : unl_stored_q + 1;
-  assign evt_d        = !clear_i && pop[CZ] && !z_job_o.evt_mask;
+
+  /*---------------------------------------------------------------------------------------------*/
+  /*                                           Events                                            */
+  /*---------------------------------------------------------------------------------------------*/
+
+  if (WaitStoreResp) begin : gen_wait_stores
+    localparam int unsigned EvtDepth = 2;
+    logic [StoreCntWidth:0]   evt_in, evt_head;
+    logic [StoreCntWidth-1:0] handed_d, handed_q, evt_slack;
+    logic                     evt_push, evt_pop, evt_empty, evt_full;
+
+    assign handed_d  = handed_q + StoreCntWidth'(flgs_streamer_i.z_granted);
+    assign evt_push  = pop[CZ] && !z_job_o.evt_mask;
+    assign evt_in    = {z_job_o.wait_stores, handed_q};
+    assign evt_slack = flgs_streamer_i.z_answered - evt_head[StoreCntWidth-1:0];
+    // XXX Totals span jobs: an early answer to a later job's store also counts here
+    assign evt_pop   = !evt_empty && (!evt_head[StoreCntWidth] || !evt_slack[StoreCntWidth-1]);
+    assign evt_d     = !clear_i && evt_pop;
+    assign evt_hold  = evt_full;
+
+    fifo_v3 #(
+      .FALL_THROUGH ( 1'b1            ),
+      .DATA_WIDTH   ( StoreCntWidth+1 ),
+      .DEPTH        ( EvtDepth        )
+    ) i_evt_fifo (
+      .clk_i      ( clk_i     ),
+      .rst_ni     ( rst_ni    ),
+      .flush_i    ( clear_i   ),
+      .testmode_i ( 1'b0      ),
+      .full_o     ( evt_full  ),
+      .empty_o    ( evt_empty ),
+      .usage_o    (           ),
+      .data_i     ( evt_in    ),
+      .push_i     ( evt_push  ),
+      .data_o     ( evt_head  ),
+      .pop_i      ( evt_pop   )
+    );
+
+    always_ff @(posedge clk_i or negedge rst_ni) begin : count_regs
+      if (!rst_ni) begin
+        handed_q <= '0;
+      end else begin
+        handed_q <= handed_d;
+      end
+    end
+
+    `ASSERT(evt_lost, evt_push |-> !evt_full, clk_i, !rst_ni || clear_i)
+
+`ifndef SYNTHESIS
+    logic [StoreCntWidth-1:0] planned_d, planned_q;
+    assign planned_d = planned_q + (pop[CZ] ? StoreCntWidth'(z_job_o.k_m >> $clog2(Width*2)) : '0);
+    always_ff @(posedge clk_i or negedge rst_ni) begin : planned_reg
+      if (!rst_ni) planned_q <= '0;
+      else         planned_q <= planned_d;
+    end
+    `ASSERT(evt_stores_handed, pop[CZ] |-> (handed_q == planned_d) && !flgs_streamer_i.z_granted,
+            clk_i, !rst_ni || clear_i)
+`endif
+  end else begin : gen_no_wait_stores
+    assign evt_d    = !clear_i && pop[CZ] && !z_job_o.evt_mask;
+    assign evt_hold = 1'b0;
+  end
 
   always_comb begin
     evt_o       = '0;

@@ -52,7 +52,8 @@ static inline void hwpe_cg_disable() { return; }
 
 static inline void opope_cfg(unsigned int x, unsigned int w, unsigned int z, uint16_t m_size,
                              uint16_t n_size, uint16_t k_size, uint16_t w_col_off, uint8_t gemm_op,
-                             uint8_t comp_fmt, uint8_t mem_fmt, uint8_t parallel_tiles) {
+                             uint8_t comp_fmt, uint8_t mem_fmt, uint8_t parallel_tiles,
+                             uint8_t wait_stores) {
 
   uint32_t mcfg_reg0 = 0;
   uint32_t mcfg_reg1 = 0;
@@ -65,9 +66,11 @@ static inline void opope_cfg(unsigned int x, unsigned int w, unsigned int z, uin
 
   // [MACFG][ 9: 7]):   Memory  format float32
   // [MACFG][ 19: 17]): Compute format float16 or float32
+  // [MACFG][20]:        Event after the job's stores are answered
 
   // tfp_printf("comp_fmt: %d, gemm_op: %d, mem_fmt: %d\n", comp_fmt, gemm_op, mem_fmt);
-  arith_reg = (comp_fmt << 17) | (gemm_op << 10) | (mem_fmt << 7) | parallel_tiles;
+  arith_reg = (comp_fmt << 17) | (gemm_op << 10) | (mem_fmt << 7) | parallel_tiles |
+              (wait_stores << 20);
 
   opope_x_add_set((unsigned int)x);
   opope_w_add_set((unsigned int)w);
