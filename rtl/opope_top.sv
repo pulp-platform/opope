@@ -34,7 +34,6 @@ module opope_top
   input  logic                    test_mode_i,
   output logic                    busy_o     ,
   output logic [N_CORES-1:0][1:0] evt_o      ,
-  output logic                    z_empty_o  ,
   // Periph slave port for the controller side
   hwpe_ctrl_intf_periph.slave periph,
   // TCDM master ports for the memory side
@@ -127,8 +126,7 @@ opope_outstanding_streamer #(
   // Master TCDM interface ports for the memory side
   .tcdm            ( tcdm                ),  
   .ctrl_i          ( cntrl_streamer      ),
-  .flags_o         ( flgs_streamer       ),
-  .z_empty_o       ( z_empty_o           )
+  .flags_o         ( flgs_streamer       )
 );
 
 
